@@ -13,6 +13,8 @@ Leitor de HQs em PDF feito para tablet, pensado para o Surface em modo tablet. T
   - O botão ▶ começa a leitura balão por balão.
   - A detecção roda em segundo plano e fica guardada. A segunda leitura é instantânea.
 - **Zoom livre:** duplo toque ou pinça.
+- **Controles sempre à mão:** com o menu escondido, um mini-botão discreto no canto superior direito fecha a HQ e volta à biblioteca. Em tela cheia, aparece ao lado dele um botão para sair da tela cheia. Fechar a HQ não tira da tela cheia, e a biblioteca também tem "Sair da tela cheia".
+- **Brilho e tom quente:** botão ☀ no menu e na biblioteca, com predefinições Dia, Noite e Escuro. Escurece o app por cima do brilho do aparelho e fica guardado.
 - **Biblioteca:**
   - capas geradas automaticamente;
   - "Continuar lendo" e progresso salvo por HQ;
@@ -30,6 +32,7 @@ Leitor de HQs em PDF feito para tablet, pensado para o Surface em modo tablet. T
 | Página | arrastar o canto, swipe | virar com animação |
 | Página | toque num balão | zoom no balão |
 | Página | toque no centro | mostra/esconde o menu |
+| Canto superior direito | ✕ / ⤡ (discretos) | fecha a HQ / sai da tela cheia |
 | Página | duplo toque, pinça, Ctrl+roda | zoom livre |
 | Zoom no balão | toque à direita / esquerda, swipe, ‹ › | próximo / anterior balão |
 | Zoom no balão | toque no centro | fecha |

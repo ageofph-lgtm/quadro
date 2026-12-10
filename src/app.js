@@ -458,6 +458,7 @@ function setImg(i, url) {
 
 function closeReader() {
   closeZoom(true);
+  $('#lightPanel').classList.add('hidden');
   if (R.comic) store.put(R.comic);
   destroyBook();
   if (R.task) { R.task.destroy(); R.task = null; }
@@ -479,6 +480,7 @@ function prev(force) { if (R.pf && (force || !guidedBusy())) R.pf.flipPrev('bott
 /* ---- HUD ---- */
 let chromeT;
 function showChrome(on, autoHideMs) {
+  if (!on && !$('#lightPanel').classList.contains('hidden') && !$('#reader').classList.contains('hidden')) $('#lightPanel').classList.add('hidden');
   $('#reader').classList.toggle('chrome-off', !on);
   clearTimeout(chromeT);
   if (on && autoHideMs) chromeT = setTimeout(() => $('#reader').classList.add('chrome-off'), autoHideMs);
@@ -509,6 +511,7 @@ stage.addEventListener('pointerup', endPointer);
 stage.addEventListener('pointercancel', endPointer);
 
 function handleTap(x, y) {
+  if (performance.now() - (Light.closedAt || 0) < 500) return; // o toque só fechou o painel de brilho
   if (R.pf && ['flipping', 'user_fold'].includes(R.pf.getState())) return;
   const w = innerWidth;
   const now = performance.now();
@@ -540,6 +543,7 @@ stage.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#lightPanel').classList.contains('hidden')) { toggleLightPanel(false); return; }
   if ($('#reader').classList.contains('hidden')) return;
   if (!$('#zoom').classList.contains('hidden')) {
     if (e.key === 'Escape') closeZoom();
@@ -568,7 +572,10 @@ $('#scrub').addEventListener('change', (e) => {
   showChrome(true, 1800);
 });
 $('#btnBack').onclick = closeReader;
+$('#dockClose').onclick = closeReader;
 $('#btnFull').onclick = toggleFull;
+$('#dockExitFs').onclick = exitFull;
+$('#btnLibExitFs').onclick = exitFull;
 $('#btnSpread').onclick = () => {
   R.forceSingle = !R.forceSingle;
   try { localStorage.setItem('quadro.single', R.forceSingle ? '1' : '0'); } catch {}
@@ -578,6 +585,53 @@ $('#btnSpread').onclick = () => {
   R.comic.page = keep;
   buildBook();
 };
+
+async function exitFull() {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {}
+}
+function syncFullscreen() {
+  document.body.classList.toggle('is-fs', !!document.fullscreenElement);
+  $('#btnFull').title = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
+}
+document.addEventListener('fullscreenchange', syncFullscreen);
+document.body.classList.toggle('no-fs', !document.fullscreenEnabled);
+syncFullscreen();
+
+/* ---- Brilho e tom ---- */
+const LIGHT_PRESETS = { dia: [100, 0], noite: [60, 35], escuro: [32, 60] };
+const Light = { bright: 100, warm: 0 };
+try { Object.assign(Light, JSON.parse(localStorage.getItem('quadro.light') || '{}')); } catch {}
+function applyLight(save = true) {
+  $('#dimmer').style.opacity = (1 - Light.bright / 100).toFixed(3);
+  $('#warmer').style.opacity = (Light.warm / 100 * 0.55).toFixed(3);
+  const b = $('#lBright'), w = $('#lWarm');
+  b.value = Light.bright; w.value = Light.warm;
+  b.style.setProperty('--p', ((Light.bright - 15) / 85) * 100 + '%');
+  w.style.setProperty('--p', Light.warm + '%');
+  $('#lBrightV').textContent = Light.bright + '%';
+  $('#lWarmV').textContent = Light.warm + '%';
+  document.querySelectorAll('.presets button').forEach((x) => {
+    const [pb, pw] = LIGHT_PRESETS[x.dataset.p];
+    x.classList.toggle('on', pb === Light.bright && pw === Light.warm);
+  });
+  if (save) try { localStorage.setItem('quadro.light', JSON.stringify({ bright: Light.bright, warm: Light.warm })); } catch {}
+}
+function toggleLightPanel(force) {
+  const p = $('#lightPanel');
+  const open = force ?? p.classList.contains('hidden');
+  p.classList.toggle('hidden', !open);
+  if (open) clearTimeout(chromeT); // mantém o menu visível enquanto ajusta
+  else if (!$('#reader').classList.contains('hidden')) showChrome(true, 1500);
+}
+$('#lBright').addEventListener('input', (e) => { Light.bright = +e.target.value; applyLight(); });
+$('#lWarm').addEventListener('input', (e) => { Light.warm = +e.target.value; applyLight(); });
+document.querySelectorAll('.presets button').forEach((x) => x.onclick = () => { [Light.bright, Light.warm] = LIGHT_PRESETS[x.dataset.p]; applyLight(); });
+$('#btnLight').onclick = (e) => { e.stopPropagation(); toggleLightPanel(); };
+$('#btnLibLight').onclick = (e) => { e.stopPropagation(); toggleLightPanel(); };
+document.addEventListener('pointerdown', (e) => {
+  if (!$('#lightPanel').classList.contains('hidden') && !e.target.closest('#lightPanel, #btnLight, #btnLibLight')) { toggleLightPanel(false); Light.closedAt = performance.now(); }
+}, true);
+applyLight(false);
 
 async function toggleFull() {
   try {
@@ -844,6 +898,7 @@ function zLoadPage(idx) {
 function zShowOverlay() {
   zEl.classList.remove('hidden');
   zEl.classList.toggle('bubble', Z.mode === 'bubble');
+  document.body.classList.add('zooming');
   showChrome(false);
   requestAnimationFrame(() => zEl.classList.add('show'));
 }
@@ -980,6 +1035,7 @@ function closeZoom(instant, after) {
   Z.pointers.clear(); Z.gesture = null;
   const done = () => {
     zEl.classList.add('hidden'); zEl.classList.remove('show', 'bubble');
+    document.body.classList.remove('zooming');
     zImg.removeAttribute('src');
     zCrisp.classList.remove('on');
     zSpot.classList.remove('on');
