@@ -1,14 +1,8 @@
-// Quadro — leitor de HQ em PDF
+// Quadro — leitor de HQ (PDF, CBZ/CBR/CB7/CBT) e ebooks (EPUB, MOBI/AZW3, FB2)
 import './polyfills.js'; // precisa vir antes do pdf.js
-import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'; // build com polyfills: funciona em Safari/Chrome de celular
 import { PageFlip } from 'page-flip/dist/js/page-flip.module.js';
-
-pdfjs.GlobalWorkerOptions.workerSrc = new URL('lib/pdf.worker.entry.js?v=__BUILD__', document.baseURI).href;
-const PDF_OPTS = {
-  wasmUrl: new URL('lib/wasm/', document.baseURI).href,
-  standardFontDataUrl: new URL('lib/standard_fonts/', document.baseURI).href,
-  isEvalSupported: false,
-};
+import { openSource, sniffFormat, SUPPORTED_EXT, EBOOK_EXT, stripExt } from './sources.js';
+import { Ebook } from './ebook.js';
 
 const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,7 +62,8 @@ function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms);
 }
-const cleanName = (n) => n.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
+const cleanName = (n) => stripExt(n).replace(/[_]+/g, ' ').trim();
+const kindOf = (name) => (EBOOK_EXT.test(name) ? 'ebook' : 'comic');
 
 /* ======================= Biblioteca ======================= */
 let comics = [];
@@ -76,20 +71,26 @@ let dirHandle = null;
 const coverURLs = new Map();
 
 async function addFiles(files, { open = false } = {}) {
-  const pdfs = [...files].filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
-  if (!pdfs.length) return toast('Nenhum PDF encontrado');
+  const ok = [];
+  for (const f of files) {
+    if (SUPPORTED_EXT.test(f.name) || f.type === 'application/pdf' || f.type === 'application/epub+zip') { ok.push(f); continue; }
+    const fmt = await sniffFormat(f, f.name).catch(() => 'unknown'); // arquivo sem extensão conhecida
+    if (fmt !== 'unknown') ok.push(f);
+  }
+  const pdfs = ok;
+  if (!pdfs.length) return toast('Formato não suportado — use PDF, CBR, CBZ, CB7, EPUB, MOBI, AZW3 ou FB2', 3500);
   let first = null;
   for (const f of pdfs) {
     const id = `f:${f.name}|${f.size}`;
     let c = await store.get(id);
     if (!c) {
-      c = { id, name: cleanName(f.name), folder: '', source: 'file', size: f.size, page: 0, pages: 0, added: Date.now(), lastRead: 0 };
+      c = { id, name: cleanName(f.name), fname: f.name, kind: kindOf(f.name), folder: '', source: 'file', size: f.size, page: 0, pages: 0, added: Date.now(), lastRead: 0 };
       await store.putFile(id, f);
       await store.put(c);
     }
     first = first || c;
   }
-  toast(pdfs.length === 1 ? 'HQ adicionada' : `${pdfs.length} HQs adicionadas`);
+  toast(pdfs.length === 1 ? 'Adicionado à estante' : `${pdfs.length} itens adicionados`);
   await refreshLibrary();
   queueCovers();
   if (open && first) openComic(first.id);
@@ -99,7 +100,7 @@ async function scanDir(handle, path = []) {
   const out = [];
   for await (const [name, h] of handle.entries()) {
     if (h.kind === 'directory') out.push(...(await scanDir(h, [...path, name])));
-    else if (/\.pdf$/i.test(name)) out.push({ name, path: [...path, name], handle: h });
+    else if (SUPPORTED_EXT.test(name)) out.push({ name, path: [...path, name], handle: h });
   }
   return out;
 }
@@ -114,7 +115,7 @@ async function syncFolder() {
     const id = 'd:' + f.path.join('/');
     seen.add(id);
     if (!existing.has(id)) {
-      await store.put({ id, name: cleanName(f.name), folder: f.path.slice(0, -1).join(' / '), source: 'dir', path: f.path, page: 0, pages: 0, added: Date.now(), lastRead: 0 });
+      await store.put({ id, name: cleanName(f.name), fname: f.name, kind: kindOf(f.name), folder: f.path.slice(0, -1).join(' / '), source: 'dir', path: f.path, page: 0, pages: 0, added: Date.now(), lastRead: 0 });
     }
   }
   for (const id of existing.keys()) if (!seen.has(id)) await store.del(id);
@@ -169,19 +170,24 @@ function card(c) {
   const el = document.createElement('div');
   el.className = 'comic'; el.dataset.id = c.id; el.role = 'button';
   const pn = c.pageNum || 1;
-  const pct = c.pages ? Math.min(100, Math.round((pn / c.pages) * 100)) : 0;
+  const isBook = c.kind === 'ebook';
+  const pct = isBook ? Math.round((c.progress || 0) * 100) : c.pages ? Math.min(100, Math.round((pn / c.pages) * 100)) : 0;
   const url = coverURL(c);
+  const ext = ((c.fname || '').split('.').pop() || '').toUpperCase();
   el.innerHTML = `
     <div class="cv">
       <div class="ph">${(c.name[0] || '?').toUpperCase()}</div>
       <img ${url ? `src="${url}" class="on"` : ''} alt="">
       ${c.lastRead ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}
+      ${ext && ext.length <= 4 ? `<span class="fmt">${ext}</span>` : ''}
       <button class="x" title="Remover">✕</button>
     </div>
     <div class="t"></div>
     <div class="s"></div>`;
   el.querySelector('.t').textContent = c.name;
-  el.querySelector('.s').textContent = c.lastRead && c.pages ? `pág. ${pn} de ${c.pages}` : (c.folder || (c.pages ? `${c.pages} págs.` : ''));
+  el.querySelector('.s').textContent = isBook
+    ? (c.lastRead ? `${pct}% lido` : (c.author || c.folder || 'livro'))
+    : c.lastRead && c.pages ? `pág. ${pn} de ${c.pages}` : (c.folder || (c.pages ? `${c.pages} págs.` : ''));
   el.onclick = (e) => {
     if (e.target.closest('.x')) { e.stopPropagation(); return removeComic(c); }
     openComic(c.id);
@@ -190,15 +196,15 @@ function card(c) {
 }
 
 async function removeComic(c) {
-  if (c.source === 'dir') return toast('Essa HQ vem da pasta — apague ou mova o arquivo lá.');
+  if (c.source === 'dir') return toast('Esse arquivo vem da pasta — apague ou mova o arquivo lá.');
   await store.del(c.id);
-  toast('Removida da estante');
+  toast('Removido da estante');
   refreshLibrary();
 }
 
 async function refreshLibrary() {
   comics = (await store.all()).sort((a, b) => a.name.localeCompare(b.name, 'pt', { numeric: true }));
-  const reading = comics.filter((c) => c.lastRead && c.pages && (c.pageNum || 1) < c.pages).sort((a, b) => b.lastRead - a.lastRead).slice(0, 12);
+  const reading = comics.filter((c) => c.lastRead && (c.kind === 'ebook' ? (c.progress || 0) < 0.99 : c.pages && (c.pageNum || 1) < c.pages)).sort((a, b) => b.lastRead - a.lastRead).slice(0, 12);
   $('#cont').replaceChildren(...reading.map(card));
   $('#all').replaceChildren(...comics.map(card));
   $('#contWrap').classList.toggle('hidden', !reading.length);
@@ -214,18 +220,32 @@ async function queueCovers() {
       if (!$('#reader').classList.contains('hidden')) await sleep(1500); // não atrapalhar a leitura
       try {
         const blob = await getComicBlob(c);
-        const task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...PDF_OPTS });
-        const doc = await task.promise;
-        const page = await doc.getPage(1);
-        const vp0 = page.getViewport({ scale: 1 });
-        const vp = page.getViewport({ scale: 420 / vp0.width });
-        const cv = document.createElement('canvas');
-        cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-        await page.render({ canvas: cv, viewport: vp }).promise;
-        c.cover = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
-        c.pages = c.pages || doc.numPages;
-        await task.destroy();
+        const name = c.fname || blob.name || c.name;
+        if ((await sniffFormat(blob, name)) === 'ebook') {
+          const info = await Ebook.cover(blob, name, c.name);
+          c.kind = 'ebook';
+          c.cover = info.cover;
+          if (info.author) c.author = info.author;
+          if (info.title && c.name === cleanName(c.fname || c.name)) c.name = info.title.split(' / ')[0].trim().slice(0, 120);
+        } else {
+          const doc = await openSource(blob, name);
+          const { w, h } = await doc.pageSize(1);
+          const scale = 420 / w;
+          const cv = document.createElement('canvas');
+          cv.width = Math.ceil(w * scale); cv.height = Math.ceil(h * scale);
+          const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+          await doc.render(1, cv, { scale });
+          c.kind = 'comic';
+          c.cover = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
+          c.pages = c.pages || doc.numPages;
+          await doc.destroy();
+        }
         await store.put(c);
+        const sub = document.querySelectorAll(`.comic[data-id="${CSS.escape(c.id)}"] .s`);
+        if (c.kind === 'ebook') {
+          sub.forEach((x) => { if (!c.lastRead) x.textContent = c.author || c.folder || 'livro'; });
+          document.querySelectorAll(`.comic[data-id="${CSS.escape(c.id)}"] .t`).forEach((x) => { x.textContent = c.name; });
+        }
         const img = document.querySelectorAll(`.comic[data-id="${CSS.escape(c.id)}"] img`);
         img.forEach((i) => { i.src = coverURL(c); i.classList.add('on'); });
       } catch (e) { console.warn('capa', c.name, e); }
@@ -252,23 +272,86 @@ async function openComic(id) {
   $('#btnSpread').classList.toggle('on', !R.forceSingle);
   try {
     const blob = await getComicBlob(c);
-    R.task = pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), ...PDF_OPTS });
-    R.doc = await R.task.promise;
-    await buildEntries();
-    buildBook();
-    c.pages = R.doc.numPages;
+    const name = c.fname || blob.name || c.name;
+    const fmt = await sniffFormat(blob, name);
+    setReaderMode(fmt === 'ebook' ? 'book' : 'comic');
+    if (fmt === 'ebook') {
+      c.kind = 'ebook';
+      await openBook(c, blob, name);
+    } else {
+      c.kind = 'comic';
+      R.doc = await openSource(blob, name);
+      await buildEntries();
+      buildBook();
+      c.pages = R.doc.numPages;
+    }
     c.lastRead = Date.now();
     store.put(c);
     requestWake();
     showChrome(true, 2200);
-    startDetection();
+    if (fmt !== 'ebook') startDetection();
   } catch (e) {
     console.error(e);
-    toast('Não consegui abrir: ' + (e.message || e));
+    toast('Não consegui abrir: ' + (e.message || e), 4000);
     closeReader();
   } finally {
     $('#loading').classList.add('hidden');
   }
+}
+
+function setReaderMode(mode) {
+  R.mode = mode;
+  $('#reader').classList.toggle('mode-book', mode === 'book');
+  $('#reader').classList.toggle('mode-comic', mode === 'comic');
+  const sc = $('#scrub');
+  if (mode === 'book') { sc.min = 0; sc.max = 1000; sc.step = 1; }
+}
+
+/* ---- Ebook ---- */
+const TextPrefs = { fontSize: 110, theme: 'escuro', twoColumns: true };
+try { Object.assign(TextPrefs, JSON.parse(localStorage.getItem('quadro.text') || '{}')); } catch {}
+
+async function openBook(c, blob, name) {
+  const stage = $('#bookStage');
+  stage.style.background = Ebook.THEMES[TextPrefs.theme]?.bg || '';
+  R.book = await Ebook.open(stage, blob, name, {
+    lastLocation: c.cfi,
+    style: TextPrefs,
+    onRelocate: (d) => onBookRelocate(d),
+    onTap: (x, y) => bookTap(x, y),
+    onKey: (e) => onKeyDown(e),
+    onWheel: (dy) => (dy > 0 ? R.book?.next() : R.book?.prev()),
+  });
+  $('#btnText').classList.toggle('hidden', R.book.isFixed);
+}
+
+function onBookRelocate(d) {
+  const c = R.comic; if (!c) return;
+  const f = Math.max(0, Math.min(1, d.fraction || 0));
+  c.cfi = d.cfi; c.progress = f; c.lastRead = Date.now();
+  const sec = d.tocItem?.label ? ' · ' + d.tocItem.label.trim().slice(0, 40) : '';
+  $('#pnum').textContent = Math.round(f * 100) + '%' + sec;
+  const sc = $('#scrub');
+  if (document.activeElement !== sc) { sc.value = Math.round(f * 1000); sc.style.setProperty('--p', f * 100 + '%'); }
+  clearTimeout(R.saveT); R.saveT = setTimeout(() => store.put(c), 500);
+}
+
+function bookTap(x, y) {
+  if (closePanels()) return; // o toque só fechou um painel
+  const w = innerWidth;
+  if (x < w * 0.25) { showChrome(false); return R.book?.prev(); }
+  if (x > w * 0.75) { showChrome(false); return R.book?.next(); }
+  showChrome($('#reader').classList.contains('chrome-off'), 0);
+}
+
+function applyTextPrefs() {
+  try { localStorage.setItem('quadro.text', JSON.stringify(TextPrefs)); } catch {}
+  $('#bookStage').style.background = Ebook.THEMES[TextPrefs.theme]?.bg || '';
+  R.book?.setStyle(TextPrefs);
+  const fs = $('#tSize'); fs.value = TextPrefs.fontSize; fs.style.setProperty('--p', ((TextPrefs.fontSize - 70) / 130) * 100 + '%');
+  $('#tSizeV').textContent = TextPrefs.fontSize + '%';
+  document.querySelectorAll('#textPanel [data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === TextPrefs.theme));
+  document.querySelectorAll('#textPanel [data-cols]').forEach((b) => b.classList.toggle('on', (b.dataset.cols === '2') === TextPrefs.twoColumns));
 }
 
 // Cada "entry" é uma página do livro. Páginas largas (páginas duplas) viram duas metades,
@@ -277,8 +360,7 @@ async function buildEntries() {
   const n = R.doc.numPages;
   const sizes = [];
   for (let i = 1; i <= n; i++) {
-    const vp = (await R.doc.getPage(i)).getViewport({ scale: 1 });
-    sizes.push({ w: vp.width, h: vp.height });
+    sizes.push(await R.doc.pageSize(i));
   }
   const ratios = sizes.map((s) => s.w / s.h).filter((r) => r < 1).sort((a, b) => a - b);
   R.ratio = ratios.length ? ratios[Math.floor(ratios.length / 2)] : 0.65;
@@ -400,18 +482,18 @@ function targetHeight() {
 
 async function renderEntry(i, H) {
   const e = R.entries[i];
-  const page = await R.doc.getPage(e.p);
-  const vp0 = page.getViewport({ scale: 1 });
-  let scale = H / vp0.height;
-  scale *= fitArea((e.half ? vp0.width / 2 : vp0.width) * scale, vp0.height * scale);
-  const vp = page.getViewport({ scale });
+  const doc = R.doc;
+  const vp0 = await doc.pageSize(e.p);
+  let scale = H / vp0.h;
+  scale *= fitArea((e.half ? vp0.w / 2 : vp0.w) * scale, vp0.h * scale);
+  const fullW = vp0.w * scale;
   const cv = document.createElement('canvas');
-  cv.width = Math.ceil(e.half ? vp.width / 2 : vp.width);
-  cv.height = Math.ceil(vp.height);
+  cv.width = Math.ceil(e.half ? fullW / 2 : fullW);
+  cv.height = Math.ceil(vp0.h * scale);
   const ctx = cv.getContext('2d', { alpha: false });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  const transform = e.half === 'R' ? [1, 0, 0, 1, -vp.width / 2, 0] : null;
-  await page.render({ canvas: cv, viewport: vp, transform }).promise;
+  const transform = e.half === 'R' ? [1, 0, 0, 1, -fullW / 2, 0] : null;
+  await doc.render(e.p, cv, { scale, transform });
   const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.9));
   cv.width = cv.height = 0;
   return URL.createObjectURL(blob);
@@ -459,10 +541,14 @@ function setImg(i, url) {
 function closeReader() {
   closeZoom(true);
   $('#lightPanel').classList.add('hidden');
+  $('#textPanel').classList.add('hidden');
   if (R.comic) store.put(R.comic);
   destroyBook();
-  if (R.task) { R.task.destroy(); R.task = null; }
+  try { R.doc?.destroy(); } catch {}
   R.doc = null;
+  if (R.book) { R.book.close(); R.book = null; }
+  $('#bookStage').replaceChildren();
+  setReaderMode(null);
   R.comic = null;
   B.pages.clear(); B.guided = null; B.waiting = null; updateDetChip();
   for (const u of Z.hires.values()) URL.revokeObjectURL(u);
@@ -480,7 +566,7 @@ function prev(force) { if (R.pf && (force || !guidedBusy())) R.pf.flipPrev('bott
 /* ---- HUD ---- */
 let chromeT;
 function showChrome(on, autoHideMs) {
-  if (!on && !$('#lightPanel').classList.contains('hidden') && !$('#reader').classList.contains('hidden')) $('#lightPanel').classList.add('hidden');
+  if (!on && !$('#reader').classList.contains('hidden')) { $('#lightPanel').classList.add('hidden'); $('#textPanel').classList.add('hidden'); }
   $('#reader').classList.toggle('chrome-off', !on);
   clearTimeout(chromeT);
   if (on && autoHideMs) chromeT = setTimeout(() => $('#reader').classList.add('chrome-off'), autoHideMs);
@@ -542,9 +628,17 @@ stage.addEventListener('wheel', (e) => {
   e.deltaY > 0 ? next() : prev();
 }, { passive: false });
 
-addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#lightPanel').classList.contains('hidden')) { toggleLightPanel(false); return; }
+addEventListener('keydown', (e) => onKeyDown(e));
+function onKeyDown(e) {
+  if (e.key === 'Escape' && closePanels()) return;
   if ($('#reader').classList.contains('hidden')) return;
+  if (R.mode === 'book') {
+    if (['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); R.book?.next(); }
+    else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); R.book?.prev(); }
+    else if (e.key === 'Escape') { if (document.fullscreenElement) document.exitFullscreen(); else closeReader(); }
+    else if (e.key === 'f') toggleFull();
+    return;
+  }
   if (!$('#zoom').classList.contains('hidden')) {
     if (e.key === 'Escape') closeZoom();
     else if (Z.mode === 'bubble' && ['ArrowRight', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); bubbleStep(1); }
@@ -555,17 +649,20 @@ addEventListener('keydown', (e) => {
   else if (['ArrowLeft', 'PageUp'].includes(e.key)) { e.preventDefault(); prev(); }
   else if (e.key === 'Escape') { if (document.fullscreenElement) document.exitFullscreen(); else closeReader(); }
   else if (e.key === 'f') toggleFull();
-});
+}
 
 // rotação / redimensionamento: decide 1 ou 2 páginas antes da biblioteca recalcular
 addEventListener('resize', () => { applyOrientationSetting(); scheduleRender(); }, true);
 
 $('#scrub').addEventListener('input', (e) => {
   const i = +e.target.value;
-  e.target.style.setProperty('--p', (i / Math.max(1, R.entries.length - 1)) * 100 + '%');
+  const max = R.mode === 'book' ? 1000 : Math.max(1, R.entries.length - 1);
+  e.target.style.setProperty('--p', (i / max) * 100 + '%');
+  if (R.mode === 'book') $('#pnum').textContent = Math.round(i / 10) + '%';
   showChrome(true);
 });
 $('#scrub').addEventListener('change', (e) => {
+  if (R.mode === 'book') { R.book?.goToFraction(+e.target.value / 1000); e.target.blur(); showChrome(true, 1800); return; }
   if (!R.pf) return;
   R.pf.turnToPage(+e.target.value);
   onPage(R.pf.getCurrentPageIndex());
@@ -610,26 +707,57 @@ function applyLight(save = true) {
   w.style.setProperty('--p', Light.warm + '%');
   $('#lBrightV').textContent = Light.bright + '%';
   $('#lWarmV').textContent = Light.warm + '%';
-  document.querySelectorAll('.presets button').forEach((x) => {
+  document.querySelectorAll('#lightPanel .presets button[data-p]').forEach((x) => {
     const [pb, pw] = LIGHT_PRESETS[x.dataset.p];
     x.classList.toggle('on', pb === Light.bright && pw === Light.warm);
   });
   if (save) try { localStorage.setItem('quadro.light', JSON.stringify({ bright: Light.bright, warm: Light.warm })); } catch {}
 }
+// fecha o painel aberto (brilho ou texto); devolve true se havia algum
+function closePanels() {
+  let closed = false;
+  for (const id of ['#lightPanel', '#textPanel']) {
+    const p = $(id);
+    if (!p.classList.contains('hidden')) { p.classList.add('hidden'); closed = true; }
+  }
+  if (closed) Light.closedAt = performance.now();
+  return closed;
+}
+function toggleTextPanel(force) {
+  const p = $('#textPanel');
+  const open = force ?? p.classList.contains('hidden');
+  $('#lightPanel').classList.add('hidden');
+  p.classList.toggle('hidden', !open);
+  if (open) { clearTimeout(chromeT); applyTextPrefs(); }
+}
+$('#btnText').onclick = (e) => { e.stopPropagation(); toggleTextPanel(); };
+$('#tSize').addEventListener('input', (e) => { TextPrefs.fontSize = +e.target.value; applyTextPrefs(); });
+document.querySelectorAll('#textPanel [data-theme]').forEach((b) => b.onclick = () => { TextPrefs.theme = b.dataset.theme; applyTextPrefs(); });
+document.querySelectorAll('#textPanel [data-cols]').forEach((b) => b.onclick = () => { TextPrefs.twoColumns = b.dataset.cols === '2'; applyTextPrefs(); });
+$('#bookStage').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const now = performance.now();
+  if (now < wheelLock || Math.abs(e.deltaY) < 8) return;
+  wheelLock = now + 450;
+  e.deltaY > 0 ? R.book?.next() : R.book?.prev();
+}, { passive: false });
+
 function toggleLightPanel(force) {
   const p = $('#lightPanel');
   const open = force ?? p.classList.contains('hidden');
+  if (open) $('#textPanel').classList.add('hidden');
   p.classList.toggle('hidden', !open);
   if (open) clearTimeout(chromeT); // mantém o menu visível enquanto ajusta
   else if (!$('#reader').classList.contains('hidden')) showChrome(true, 1500);
 }
 $('#lBright').addEventListener('input', (e) => { Light.bright = +e.target.value; applyLight(); });
 $('#lWarm').addEventListener('input', (e) => { Light.warm = +e.target.value; applyLight(); });
-document.querySelectorAll('.presets button').forEach((x) => x.onclick = () => { [Light.bright, Light.warm] = LIGHT_PRESETS[x.dataset.p]; applyLight(); });
+document.querySelectorAll('#lightPanel .presets button[data-p]').forEach((x) => x.onclick = () => { [Light.bright, Light.warm] = LIGHT_PRESETS[x.dataset.p]; applyLight(); });
 $('#btnLight').onclick = (e) => { e.stopPropagation(); toggleLightPanel(); };
 $('#btnLibLight').onclick = (e) => { e.stopPropagation(); toggleLightPanel(); };
 document.addEventListener('pointerdown', (e) => {
   if (!$('#lightPanel').classList.contains('hidden') && !e.target.closest('#lightPanel, #btnLight, #btnLibLight')) { toggleLightPanel(false); Light.closedAt = performance.now(); }
+  if (!$('#textPanel').classList.contains('hidden') && !e.target.closest('#textPanel, #btnText')) { $('#textPanel').classList.add('hidden'); Light.closedAt = performance.now(); }
 }, true);
 applyLight(false);
 
@@ -692,15 +820,13 @@ async function loadCachedBoxes() {
 }
 
 async function detectPage(p) {
-  const page = await R.doc.getPage(p);
-  const vp0 = page.getViewport({ scale: 1 });
-  const sc = 1024 / Math.max(vp0.width, vp0.height);
-  const vp = page.getViewport({ scale: sc });
+  const vp0 = await R.doc.pageSize(p);
+  const sc = 1024 / Math.max(vp0.w, vp0.h);
   const cv = document.createElement('canvas');
-  cv.width = Math.min(1024, Math.round(vp.width)); cv.height = Math.min(1024, Math.round(vp.height));
+  cv.width = Math.min(1024, Math.round(vp0.w * sc)); cv.height = Math.min(1024, Math.round(vp0.h * sc));
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  await page.render({ canvas: cv, viewport: vp }).promise;
+  await R.doc.render(p, cv, { scale: sc });
   const img = ctx.getImageData(0, 0, cv.width, cv.height);
   cv.width = cv.height = 0;
   const r = await Det.call({ type: 'detect', data: img.data, width: img.width, height: img.height }, [img.data.buffer]);
@@ -957,21 +1083,19 @@ async function crispBubble(it, b, pxW) {
   zCrisp.classList.remove('on');
   try {
     const e = R.entries[it.i];
-    const page = await R.doc.getPage(e.p);
-    const vp0 = page.getViewport({ scale: 1 });
-    const entryW = e.half ? vp0.width / 2 : vp0.width;
-    const offX = e.half === 'R' ? vp0.width / 2 : 0;
+    const vp0 = await R.doc.pageSize(e.p);
+    const entryW = e.half ? vp0.w / 2 : vp0.w;
+    const offX = e.half === 'R' ? vp0.w / 2 : 0;
     let w = Math.min(2600, Math.max(64, Math.round(pxW)));
     let scale = w / ((b[2] - b[0]) * entryW);
-    let h = Math.round((b[3] - b[1]) * vp0.height * scale);
+    let h = Math.round((b[3] - b[1]) * vp0.h * scale);
     const k = fitArea(w, h);
     if (k < 1) { w = Math.round(w * k); h = Math.round(h * k); scale *= k; }
-    const vp = page.getViewport({ scale });
     const cv = document.createElement('canvas');
     cv.width = w; cv.height = h;
     const ctx = cv.getContext('2d', { alpha: false });
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
-    await page.render({ canvas: cv, viewport: vp, transform: [1, 0, 0, 1, -(offX + b[0] * entryW) * scale, -(b[1] * vp0.height) * scale] }).promise;
+    await R.doc.render(e.p, cv, { scale, transform: [1, 0, 0, 1, -(offX + b[0] * entryW) * scale, -(b[1] * vp0.h) * scale] });
     const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.92));
     cv.width = cv.height = 0;
     if (my !== crispSeq || !Z.open || Z.seq[Z.pos] !== it) return;
@@ -1188,4 +1312,4 @@ if ('serviceWorker' in navigator && !inIframe && location.protocol === 'https:')
 refreshLibrary().then(() => { queueCovers(); restoreFolder(); });
 
 // para testes automáticos
-window.__quadro = { R, Z, B, store, openComic, addFiles, entryBoxes, bubbleSeq };
+window.__quadro = { R, Z, B, store, openComic, addFiles, entryBoxes, bubbleSeq, TextPrefs };

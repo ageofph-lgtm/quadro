@@ -1,5 +1,5 @@
 node_modules/
 dist/
-tests/*.pdf
+tests/amostra.*
 tests/shots/
 *.zip

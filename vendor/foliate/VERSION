@@ -1,0 +1,4 @@
+foliate-js — https://github.com/johnfactotum/foliate-js
+Commit: 78914ae (2026-05-01)
+Licença: MIT (ver LICENSE)
+Copiado sem alterações; só os módulos usados pelo Quadro (sem reader.js, ui/, pdf.js e testes).
