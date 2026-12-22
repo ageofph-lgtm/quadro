@@ -7,6 +7,11 @@ npx esbuild src/detector.worker.js --bundle --format=esm --minify --target=es202
 mkdir -p dist/lib/ort dist/models
 cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm dist/lib/ort/
 cp models/ctd-int8.onnx dist/models/
+# CBR/CBZ/CB7: libarchive (WebAssembly) num worker
+mkdir -p dist/lib/archive
+cp node_modules/libarchive.js/dist/worker-bundle.js node_modules/libarchive.js/dist/libarchive.wasm dist/lib/archive/
+# ebooks: foliate-js (módulos ES, carregados sob demanda)
+cp -r vendor/foliate dist/lib/foliate
 cp src/index.html src/manifest.webmanifest src/sw.js dist/
 cp node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs dist/lib/pdf.worker.min.js
 # worker do pdf.js: polyfills primeiro, depois o pdf.js (módulos avaliam na ordem dos imports)

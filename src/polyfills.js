@@ -16,3 +16,18 @@ if (typeof Array.prototype.at !== 'function') {
 if (typeof structuredClone !== 'function') {
   globalThis.structuredClone = (v) => JSON.parse(JSON.stringify(v));
 }
+// usados pelo foliate-js (ebooks): Safari < 17.4 e Chrome < 117 não têm
+if (typeof Object.groupBy !== 'function') {
+  Object.groupBy = function (items, fn) {
+    const out = Object.create(null); let i = 0;
+    for (const x of items) { const k = fn(x, i++); (out[k] ||= []).push(x); }
+    return out;
+  };
+}
+if (typeof Map.groupBy !== 'function') {
+  Map.groupBy = function (items, fn) {
+    const out = new Map(); let i = 0;
+    for (const x of items) { const k = fn(x, i++); if (!out.has(k)) out.set(k, []); out.get(k).push(x); }
+    return out;
+  };
+}
